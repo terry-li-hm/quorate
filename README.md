@@ -94,6 +94,20 @@ quorate council /path/to/prompt.txt
 quorate quick "Summarize the architecture" --local --workspace ./public-demo
 ```
 
+### Agreement mode
+
+```bash
+quorate agree "Which format should we use?" --option JSON --option YAML --json
+```
+
+Opus, Fable, Neon, and Astra answer independently, then review anonymous answers in up to two
+challenge rounds. The command stops at unanimous agreement among responding seats with quorum,
+or reports the final split. Omit `--option` to let seats propose positions. Override the panel
+with `--seats` (3–6 comma-separated model IDs or aliases `opus`, `fable`, `neon`, `astra`),
+set `--max-rounds` to 1 or 2, or adjust the per-call `--timeout` (default 300 seconds).
+It uses external subscription CLIs only, with no API fallback. Use only public, synthetic, or
+deliberately sanitized inputs.
+
 ### Council options
 
 Council's ordinary deliberation controls remain available in local mode:

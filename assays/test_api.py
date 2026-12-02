@@ -107,6 +107,13 @@ class TestAntigravityModel:
             == "Gemini 4 Argon (Low)"
         )
 
+    def test_neon_maps_to_listed_labels(self):
+        assert _antigravity_model("google/gemini-4-neon", None) == "Gemini 4 Neon (Medium)"
+        assert (
+            _antigravity_model("google/gemini-4-neon", ReasoningEffort.HIGH)
+            == "Gemini 4 Neon (High)"
+        )
+
 
 def test_antigravity_model_returns_none_for_unmapped_google_ids():
     unmapped = (

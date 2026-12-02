@@ -708,6 +708,9 @@ def _antigravity_model(model: str, effort: ReasoningEffort | None) -> str | None
         level = (effort or ReasoningEffort.MEDIUM).value.title()
         family = bare.removeprefix("gemini-4-").title()
         return f"Gemini 4 {family} ({level})"
+    if bare == "gemini-4-neon":
+        level = (effort or ReasoningEffort.MEDIUM).value.title()
+        return f"Gemini 4 Neon ({level})"
     return None
 
 

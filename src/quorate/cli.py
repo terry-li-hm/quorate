@@ -114,6 +114,28 @@ _tree.add_command(
     annotations={"readonly": True},
 )
 _tree.add_command(
+    "agree",
+    description="Subscription-only consensus panel — blind ballot and anonymous challenges",
+    params=[
+        {"name": "question", "type": "string", "required": True},
+        {
+            "name": "--context",
+            "type": "string",
+            "description": "Non-sensitive context file(s) or text; repeatable",
+        },
+        {"name": "--option", "type": "string", "description": "Fixed ballot option; repeatable"},
+        {
+            "name": "--seats",
+            "type": "string",
+            "description": "3 to 6 comma-separated seat IDs or aliases",
+        },
+        {"name": "--max-rounds", "type": "integer", "default": 2},
+        {"name": "--timeout", "type": "number", "default": 300},
+        {"name": "--json", "type": "boolean", "default": False},
+    ],
+    annotations={"readonly": True},
+)
+_tree.add_command(
     "benchmark",
     description="Run fixed synthetic roster canaries and save a dated health snapshot",
     params=[
@@ -569,6 +591,52 @@ def quick(
         )
     )
     _emit_result("quorate quick", result, json_output)
+
+
+@app.command
+def agree(
+    question: str | None = None,
+    *,
+    context: tuple[str, ...] = (),
+    option: tuple[str, ...] = (),
+    seats: str | None = None,
+    max_rounds: int = 2,
+    timeout: float = 300,
+    json_output: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
+) -> None:
+    """Find agreement with a blind round and up to two anonymous challenges.
+
+    Inputs go to four external subscription providers by default and must be
+    public, synthetic, or deliberately sanitized. There is no API fallback.
+    """
+    from quorate.config import resolved_agree_seats
+    from quorate.modes.agree import run_agree
+
+    json_output = json_output or _is_agent()
+    text = _resolve_question(question)
+    resolved_ctx = _resolve_context(context)
+    try:
+        result = asyncio.run(
+            run_agree(
+                text,
+                context=resolved_ctx,
+                options=option,
+                seats=resolved_agree_seats(seats),
+                max_rounds=max_rounds,
+                timeout=timeout,
+                json_output=json_output,
+            )
+        )
+    except ValueError as exc:
+        if json_output:
+            emit_err("quorate agree", str(exc), EXIT_ERROR, fix="See quorate agree --help.")
+        else:
+            Console(stderr=True).print(str(exc), markup=False)
+        raise SystemExit(EXIT_ERROR) from exc
+    if json_output:
+        _emit_result("quorate agree", result, json_output)
+    elif code := result["terminal"]["exit_code"]:
+        raise SystemExit(code)
 
 
 @app.command

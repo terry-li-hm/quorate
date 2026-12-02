@@ -53,6 +53,10 @@ scripts/install-local.sh
 
 Council seat: Claude Opus 5.5. Judge: Claude Fable 5.2, with GPT-6.1 Sol through Codex as the fallback. Critic: Gemini 3.5 Flash, with Claude Opus 5.5 as the fallback.
 
+## Agreement mode
+
+`quorate agree` runs Opus, Fable, Neon, and Astra in a blind round and up to two anonymous challenge rounds. It reports unanimous agreement among responding seats with quorum, the final split, or a loss of quorum. Repeat `--option` to supply choices, or omit it to let the panel propose positions. Use `--seats` for three to six model IDs or aliases, `--max-rounds` for one or two challenge rounds, and `--timeout` for the per-call limit, which defaults to 300 seconds. Agree mode uses external subscription CLIs only, with no API fallback. Use only public, synthetic, or deliberately sanitized inputs.
+
 ## Runtime expectations
 
 - `quorate quick` — 7 parallel queries; subscription routes get 120 seconds before fallback

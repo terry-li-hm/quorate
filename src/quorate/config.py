@@ -85,6 +85,29 @@ BRAINSTORM_EXTRA_MODELS = (
     "google/gemini-3.5-flash",
     "minimax/minimax-m3",
 )
+DEFAULT_AGREE_SEATS = (
+    ModelEntry("Claude-Opus-5-5", "anthropic/claude-opus-5-5"),
+    ModelEntry("Claude-Fable-5-2", "anthropic/claude-fable-5-2"),
+    ModelEntry("Gemini-4-Neon", "google/gemini-4-neon"),
+    ModelEntry("GPT-6.2-Astra", "openai/gpt-6.2-astra"),
+)
+
+
+def resolved_agree_seats(cli_override: str | None = None) -> tuple[ModelEntry, ...]:
+    """Resolve the comma-separated seat override without consulting the environment."""
+    if cli_override is None:
+        return DEFAULT_AGREE_SEATS
+
+    aliases = dict(zip(("opus", "fable", "neon", "astra"), DEFAULT_AGREE_SEATS, strict=True))
+    defaults = {entry.model: entry for entry in DEFAULT_AGREE_SEATS}
+    seats = []
+    for raw in cli_override.split(","):
+        model = raw.strip()
+        if not model:
+            raise ValueError("--seats must not contain empty entries")
+        entry = aliases.get(model.lower()) or defaults.get(model)
+        seats.append(entry or ModelEntry(_display_name(model), model))
+    return tuple(seats)
 
 
 def _env(var: str) -> str | None:
