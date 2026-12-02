@@ -136,6 +136,16 @@ _tree.add_command(
     annotations={"readonly": True},
 )
 _tree.add_command(
+    "rate",
+    description="Rate an agree run and show the kill rule",
+    params=[
+        {"name": "value", "type": "string", "description": "Rating (c/i/u/w/t or full word)"},
+        {"name": "--run", "type": "string", "description": "Run ID; defaults to latest unrated"},
+        {"name": "--json", "type": "boolean", "default": False},
+    ],
+    annotations={"readonly": False},
+)
+_tree.add_command(
     "benchmark",
     description="Run fixed synthetic roster canaries and save a dated health snapshot",
     params=[
@@ -637,6 +647,55 @@ def agree(
         _emit_result("quorate agree", result, json_output)
     elif code := result["terminal"]["exit_code"]:
         raise SystemExit(code)
+
+
+@app.command
+def rate(
+    value: str | None = None,
+    *,
+    run: str | None = None,
+    json_output: Annotated[bool, cyclopts.Parameter(name="--json")] = False,
+) -> None:
+    """Record whether an agree run changed or improved the decision and show the kill rule.
+
+    Ratings: c (changed), i (improved), u (unchanged), w (worsened), t (test).
+    With no rating, list unrated runs; --run selects the run to rate by ID.
+    """
+    json_output = json_output or _is_agent()
+    from quorate.runlog import agree_kill_rule, rate_agree_run, unrated_agree_runs
+
+    try:
+        if value is None:
+            if run is not None:
+                raise ValueError("--run requires a rating value.")
+            result = {"unrated": unrated_agree_runs()}
+        else:
+            result = {"rated": rate_agree_run(value, run_id=run)}
+        rule = result["kill_rule"] = agree_kill_rule()
+    except ValueError as exc:
+        if json_output:
+            emit_err("quorate rate", str(exc), EXIT_ERROR, fix="See quorate rate --help.")
+        else:
+            Console(stderr=True).print(str(exc), markup=False)
+        raise SystemExit(EXIT_ERROR) from exc
+
+    if not json_output:
+        console = Console()
+        if "rated" in result:
+            rated = result["rated"]
+            console.print(f"{rated['run_id']}: {rated['decision_value']}", markup=False)
+        else:
+            for row in result["unrated"]:
+                console.print(f"{row['run_id']}: {row['outcome']} (unrated)", markup=False)
+        console.print(f"Kill rule: {rule['verdict']}", markup=False)
+        console.print(
+            f"{rule['runs_in_window']}/{rule['window_size']} runs, "
+            f"{rule['positive']}/{rule['keep_at']} positive, "
+            f"{rule['unrated']} unrated, {rule['open_slots']} open slots.",
+            markup=False,
+        )
+        console.print(rule["next_step"], markup=False)
+    _emit_result("quorate rate", result, json_output)
 
 
 @app.command

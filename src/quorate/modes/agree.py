@@ -310,6 +310,7 @@ async def run_agree(
             summary = f"Split after {number} challenge {unit}: {tally}"
         console.print(summary, markup=False, highlight=False)
     return {
+        "run_id": record.ts,
         "question": question,
         "seats": [entry.name for entry in roster],
         "options": list(options),

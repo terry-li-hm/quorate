@@ -6,14 +6,25 @@ import datetime as dt
 import json
 import os
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
 from statistics import mean
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from quorate.config import ModelCallResult
+
+AGREE_RATINGS = {"c": "changed", "i": "improved", "u": "unchanged", "w": "worsened", "t": "test"}
+POSITIVE_RATINGS = frozenset({"changed", "improved"})
+
+HKT = dt.timezone(dt.timedelta(hours=8))
+KILL_RULE_START = dt.datetime(2026, 12, 3, 0, 0, tzinfo=HKT)
+KILL_RULE_DEADLINE = dt.datetime(2027, 3, 2, 23, 59, 59, tzinfo=HKT)
+KILL_RULE_WINDOW = 8
+KILL_RULE_KEEP_AT = 3
+KILL_RULE_RATING_GRACE = dt.timedelta(days=14)
 
 
 def _default_log_path() -> Path:
@@ -346,6 +357,160 @@ def append(record: RunRecord, path: Path | None = None) -> Path:
     with target.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record.to_dict(), ensure_ascii=False) + "\n")
     return target
+
+
+def _read_log_lines(path: Path) -> list[bytes]:
+    # Keep line endings and malformed bytes intact for in-place row replacement.
+    try:
+        with path.open("rb") as fh:
+            return fh.readlines()
+    except FileNotFoundError:
+        return []
+
+
+def _log_rows(lines: Iterable[bytes]) -> Iterator[tuple[int, dict]]:
+    for index, line in enumerate(lines):
+        try:
+            row = json.loads(line.decode("utf-8"))
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            yield index, row
+
+
+def _is_unrated(value: object) -> bool:
+    return value is None or value == "pending"
+
+
+def _is_unrated_agree(row: dict) -> bool:
+    return (
+        row.get("mode") == "agree"
+        and isinstance(row.get("ts"), str)
+        and _is_unrated(row.get("decision_value"))
+    )
+
+
+def rate_agree_run(value: str, *, run_id: str | None = None, path: Path | None = None) -> dict:
+    """Rate one logged agree run, defaulting to the latest unrated one in file order."""
+    value = value.strip().lower()
+    rating = AGREE_RATINGS.get(value, value)
+    if rating not in AGREE_RATINGS.values():
+        choices = ", ".join(f"{key} ({word})" for key, word in AGREE_RATINGS.items())
+        raise ValueError(f"Invalid agree rating; use {choices}.")
+
+    target = path or _default_log_path()
+    lines = _read_log_lines(target)
+    rows = _log_rows(lines)
+    if run_id is None:
+        matches = [(index, row) for index, row in rows if _is_unrated_agree(row)]
+        if not matches:
+            raise ValueError("No unrated agree run found.")
+        index, row = matches[-1]
+    else:
+        matches = [(index, row) for index, row in rows if row.get("ts") == run_id]
+        if not matches:
+            raise ValueError(f"No run found with ID {run_id!r}.")
+        if len(matches) > 1:
+            raise ValueError(f"More than one run matches ID {run_id!r}.")
+        index, row = matches[0]
+        if row.get("mode") != "agree":
+            raise ValueError(f"Run {run_id!r} is not an agree run.")
+
+    previous = row.get("decision_value")
+    row["decision_value"] = rating
+    lines[index] = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
+    temp = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with temp:
+            temp.writelines(lines)
+        os.replace(temp.name, target)
+    except BaseException:
+        Path(temp.name).unlink(missing_ok=True)
+        raise
+    return {"run_id": row["ts"], "previous": previous, "decision_value": rating}
+
+
+def unrated_agree_runs(*, path: Path | None = None) -> list[dict]:
+    """List unrated agree runs in file order."""
+    return [
+        {"run_id": row["ts"], "outcome": row.get("outcome")}
+        for _, row in _log_rows(_read_log_lines(path or _default_log_path()))
+        if _is_unrated_agree(row)
+    ]
+
+
+def agree_kill_rule(*, path: Path | None = None, now: dt.datetime | None = None) -> dict:
+    """Evaluate the pre-registered agree rule without changing the log or mode."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt.timezone.utc)
+
+    eligible = []
+    for _, row in _log_rows(_read_log_lines(path or _default_log_path())):
+        if row.get("mode") != "agree" or row.get("decision_value") == "test":
+            continue
+        try:
+            timestamp = dt.datetime.fromisoformat(row["ts"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=dt.timezone.utc)
+        if KILL_RULE_START <= timestamp <= KILL_RULE_DEADLINE:
+            eligible.append((timestamp, row))
+    window = sorted(eligible, key=lambda entry: entry[0])[:KILL_RULE_WINDOW]
+    runs = [
+        {
+            "run_id": row["ts"],
+            "outcome": row.get("outcome"),
+            "decision_value": row.get("decision_value"),
+        }
+        for _, row in window
+    ]
+    positive = sum(
+        isinstance(value, str) and value in POSITIVE_RATINGS
+        for value in (run["decision_value"] for run in runs)
+    )
+    unrated = sum(_is_unrated(run["decision_value"]) for run in runs)
+    full = len(window) == KILL_RULE_WINDOW
+    window_closed = full or now > KILL_RULE_DEADLINE
+    closes_at = window[-1][0] if full else KILL_RULE_DEADLINE
+    final_by = closes_at + KILL_RULE_RATING_GRACE
+    open_slots = 0 if window_closed else KILL_RULE_WINDOW - len(window)
+
+    if positive >= KILL_RULE_KEEP_AT:
+        verdict = "keep"
+        next_step = "Keep agree mode; it met the decision-value bar."
+    elif positive + unrated + open_slots < KILL_RULE_KEEP_AT or (window_closed and now > final_by):
+        verdict = "remove"
+        next_step = "Wait for Terry to approve deletion; the hand method stays in the skill."
+    elif window_closed:
+        verdict = "awaiting_ratings"
+        next_step = "Rate the remaining runs before the rating grace period ends."
+    else:
+        verdict = "pending"
+        next_step = "Keep rating real runs as the window fills."
+
+    return {
+        "rule": (
+            "Keep agree mode only if at least 3 of its first 8 real runs from 3 December 2026 "
+            "through 2 March 2027 (Hong Kong time) are rated changed or improved, with 14 days "
+            "after the window closes to rate them."
+        ),
+        "start": KILL_RULE_START.isoformat(),
+        "deadline": KILL_RULE_DEADLINE.isoformat(),
+        "closes_at": closes_at.isoformat(),
+        "final_by": final_by.isoformat(),
+        "window_size": KILL_RULE_WINDOW,
+        "keep_at": KILL_RULE_KEEP_AT,
+        "runs_in_window": len(window),
+        "positive": positive,
+        "unrated": unrated,
+        "open_slots": open_slots,
+        "window_closed": window_closed,
+        "verdict": verdict,
+        "next_step": next_step,
+        "runs": runs,
+    }
 
 
 def _divergence_summary(records: Iterable[dict]) -> dict:

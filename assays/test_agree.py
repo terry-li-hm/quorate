@@ -87,6 +87,7 @@ def test_all_choose_b_in_blind_ballot(records):
         "tokens": {"input": 12, "output": 7},
     }
     assert len(records) == 1
+    assert result["run_id"] == records[0].ts
 
 
 def test_open_positions_agree_after_one_challenge(records):

@@ -108,6 +108,13 @@ set `--max-rounds` to 1 or 2, or adjust the per-call `--timeout` (default 300 se
 It uses external subscription CLIs only, with no API fallback. Use only public, synthetic, or
 deliberately sanitized inputs.
 
+Each agree result carries a `run_id`. Use `quorate rate c|i|u|w|t` to mark a run as changed
+(the decision), improved (without changing it), unchanged, worsened, or a test. This rates the
+latest unrated agree run unless `--run` names one. `quorate rate` alone lists unrated runs and
+the kill rule's verdict. Keep agree mode only if at least 3 of its first 8 real runs from
+3 December 2026 through 2 March 2027 (Hong Kong time) are rated changed or improved, with 14 days
+after the window closes to rate them.
+
 ### Council options
 
 Council's ordinary deliberation controls remain available in local mode:
